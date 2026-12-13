@@ -5,6 +5,7 @@
 Home
 Getting-Started
 Configuration-Repository-Layout
+Bypassing-Datum
 PipelineRunnerSettings
 Resource-Properties
 Composite-Resources
@@ -12,6 +13,7 @@ Function-Language
 Execution-Lifecycle
 Pipeline-Rules
 Engines
+DSC-v3-Performance
 Remote-Targets-and-Credentials
 Capability-Policy
 Reporting-and-Exit-Codes

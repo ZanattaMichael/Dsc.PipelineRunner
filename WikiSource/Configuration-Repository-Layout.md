@@ -10,7 +10,7 @@ file independently.
 ```
 config/
 ├── Datum.yml                       # resolution precedence, lookup options, PipelineRunnerSettings
-├── Policy.yml                      # optional: capability policy (preview). Its own file, never merged
+├── Policy.yml                      # optional: capability policy. Its own file, never merged
 ├── Composites/                     # optional: composite resource definitions (not in ResolutionPrecedence)
 │   └── StandardProject.yml
 ├── Projects/
@@ -51,8 +51,8 @@ DatumHandlersThrowOnError: true
 default_lookup_options: MostSpecific
 
 PipelineRunnerSettings:
-  ConfigurationVersion: 0.5
-  PipelineRunnerVersion: 1.1.0
+  ConfigurationVersion: 0.6
+  PipelineRunnerVersion: 1.2.0
   Engine: DscV2
   AllowExecutionScripts: true
   Reboot: Fail
@@ -192,6 +192,18 @@ Get-ChildItem .\cache -Filter *.yml
 
 Inspect the compiled output whenever a value is not what you expected — it is the exact input
 the runner sees.
+
+## Running a configuration you compiled yourself
+
+You do not need a Datum repository if you already have the per-node documents.
+`-ConfigurationFile` or `-ConfigurationDirectory` skips the compile and runs them as they are:
+
+```powershell
+Invoke-DscRunner -ConfigurationDirectory .\out -BypassDatumPolicy -RunnerSettings @{ Engine = 'DscV3' } -Mode Set
+```
+
+See [Bypassing Datum](Bypassing-Datum) for what a document must look like, where its settings
+come from, and when the run is refused.
 
 ## One file is one scope
 

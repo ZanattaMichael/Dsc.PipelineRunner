@@ -398,6 +398,7 @@ resource event document:
 | `Sequence` | 1 for the first event sent for this file, then 2, and so on. |
 | `TotalResources` | How many resources the file has, so a receiver can show progress. |
 | `Result` | The resource, in exactly the shape of an entry in the report document's `Results`, including `State` when state capture is on. |
+| `PolicyBypassed` | `true`, and present only, when the run bypassed the capability policy, as in the report document. |
 
 What to expect:
 

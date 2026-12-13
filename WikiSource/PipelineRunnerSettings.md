@@ -9,8 +9,8 @@ does not carry the block, so settings cannot be varied per node today.
 
 ```yaml
 PipelineRunnerSettings:
-  ConfigurationVersion: 0.2
-  PipelineRunnerVersion: 1.0.0
+  ConfigurationVersion: 0.6
+  PipelineRunnerVersion: 1.2.0
   DSCResourceVersion: 2.0
   Engine: DscV3
   AllowExecutionScripts: true
@@ -19,6 +19,9 @@ PipelineRunnerSettings:
 ```
 
 Every key is optional except the two version keys that `Test-DatumConfiguration` validates.
+
+A [capability policy](Capability-Policy#settings) can limit the values `AllowExecutionScripts`,
+`Engine`, `Reboot` and `Target` may take. A value it does not allow stops the run before compile.
 
 ## The keys
 
@@ -37,8 +40,8 @@ Every key is optional except the two version keys that `Test-DatumConfiguration`
 
 ```yaml
 PipelineRunnerSettings:
-  ConfigurationVersion: 0.2
-  PipelineRunnerVersion: 1.0.0
+  ConfigurationVersion: 0.6
+  PipelineRunnerVersion: 1.2.0
 ```
 
 `Test-DatumConfiguration` throws if the block is absent, if either value fails to cast to
@@ -48,6 +51,35 @@ range. It also warns when the configuration version trails the installed
 
 Because this runs during `Build-DatumConfiguration`, a configuration pinned to an older runner
 fails at compile time with a version message, not halfway through a `Set` run.
+
+## Upgrading
+
+The capability policy and bypassing Datum need a current module, and the capability policy also
+needs current `PipelineRunnerSettings` values:
+
+| Feature | `Dsc.PipelineRunner` | `ConfigurationVersion` / `PipelineRunnerVersion` |
+|---|---|---|
+| [Capability policy](Capability-Policy) | 1.3.0 or later (`Settings` block: 1.5.1) | `0.6` / `1.2.0` or later |
+| [Bypassing Datum](Bypassing-Datum) | 1.5.1 or later | Not checked (no `Datum.yml`) |
+
+**Older configurations are not broken.** Any `ConfigurationVersion` from `0.1` to `0.9` is still
+accepted, so a configuration on `0.5` / `1.1.0` compiles and runs as before. The only change is a
+warning when it also has a `Policy.yml`: the policy is still enforced, and the warning names the
+fix. `Policy.yml` itself is optional; `-RequirePolicy` makes it mandatory for a pipeline that
+wants that. An older *module*, on the other hand, ignores `Policy.yml` without a word.
+
+To upgrade:
+
+1. Update the module the pipeline installs, for example
+   `Install-Module Dsc.PipelineRunner -MinimumVersion 1.5.1`. Check what the pipeline actually
+   loads with `Get-Module Dsc.PipelineRunner`.
+2. Set the current values in `Datum.yml`:
+
+   ```yaml
+   PipelineRunnerSettings:
+     ConfigurationVersion: 0.6
+     PipelineRunnerVersion: 1.2.0
+   ```
 
 ## `Engine` and `DSCResourceVersion`
 
@@ -176,8 +208,8 @@ resources:
 
 ```yaml
 PipelineRunnerSettings:
-  ConfigurationVersion: 0.2
-  PipelineRunnerVersion: 1.0.0
+  ConfigurationVersion: 0.6
+  PipelineRunnerVersion: 1.2.0
   DSCResourceVersion: 2.0
 ```
 
@@ -188,8 +220,8 @@ Everything else takes its default: `DscV2`, no execution scripts, `Reboot: Fail`
 
 ```yaml
 PipelineRunnerSettings:
-  ConfigurationVersion: 0.2
-  PipelineRunnerVersion: 1.0.0
+  ConfigurationVersion: 0.6
+  PipelineRunnerVersion: 1.2.0
   Engine: DscV3
   Target: WinRM
   Reboot: Ignore
@@ -202,8 +234,8 @@ remote resource restarts and waits anyway, and a local one continues without res
 
 ```yaml
 PipelineRunnerSettings:
-  ConfigurationVersion: 0.2
-  PipelineRunnerVersion: 1.0.0
+  ConfigurationVersion: 0.6
+  PipelineRunnerVersion: 1.2.0
   DSCResourceVersion: 2.0
   AllowExecutionScripts: true
 ```

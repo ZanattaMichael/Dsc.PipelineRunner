@@ -11,12 +11,204 @@ All notable changes to this project will be documented in this file.
   run can be followed while it is still going; `Report.<Name>.Stream` sets it for one reporter. The
   reporter's context has `Event` set to `Resource` and a resource event document (`SchemaVersion`
   `1.0`, `Sequence`, `TotalResources`, and the resource as `Result`, in the shape of an entry in
-  the report document, redacted the same way). The file's report document is still sent at the end
+  the report document, redacted the same way; `PolicyBypassed` when the run bypassed the
+  capability policy). The file's report document is still sent at the end
   and is unchanged. A reporter that fails on a resource event is reported once, receives no more
   events for that file and cannot change a result; with `Report.OnError: Fail` the file is marked
   `ReportFailed`. `Webhook` gives a resource event one attempt and a 10 second timeout
   (`StreamMaxAttempts`, `StreamTimeoutSeconds`); `JUnit` and `Summary` ignore resource events.
   Off by default, so an existing configuration and an existing reporter behave as before.
+
+- **A capability policy warns when `Datum.yml` declares older `PipelineRunnerSettings` versions.**
+  With a `Policy.yml` in force and `ConfigurationVersion` below `0.6` or `PipelineRunnerVersion`
+  below `1.2.0`, the run warns and names the fix: update the module, then set both values. The
+  policy is still enforced and older configurations still run. The wiki's
+  [Upgrading](WikiSource/PipelineRunnerSettings.md#upgrading) section lists the module and
+  settings versions the capability policy and bypassing Datum need.
+
+- **The capability policy governs `PipelineRunnerSettings`** (#86). An optional
+  `Settings` block in `Policy.yml` lists the values `Datum.yml` may use for
+  `AllowExecutionScripts`, `Reboot`, `Target` and `Engine`. A value outside it, or the runner's
+  default for a key `Datum.yml` leaves out, stops the run before compile and is reported by
+  `Get-DscCapabilityPolicyReport` as `SettingsRefusal`. An engine passed by the pipeline is not
+  governed.
+
+- **The capability policy decides what a resource may be, not only what it may use**
+  (#86 Part B). Five capabilities join `Targets`, `Engines`, `ExecutionScripts` and
+  `DatumScriptBlocks` in `Policy.yml`:
+  - `Resources` — a list of `Module/Resource` patterns a layer may declare, so a layer can be
+    denied `PSDesiredStateConfiguration/Script` and with it the ability to run arbitrary code
+    through the engine. A pattern with no `/` is refused at load, because it would name no
+    resource type and so allow nothing while reading as though it allowed a module.
+  - `Credentials` — the Credential actions a layer may resolve, covering both
+    `target.credential` and `resourceCredential` (a block with no `action` counts as
+    `Environment`, as the runner treats it). A team can be allowed the agent's environment
+    variables and denied the platform's `SecretManagement` vault and inline `Static` passwords;
+    an empty list means no credentials at all.
+  - `RemoteTargets` — the computer names a non-`Local` Target may be aimed at. `Targets` says
+    which mechanism a layer may use; this says where it may reach. A non-`Local` Target that
+    names no computer is refused.
+  - `Notify` — whether a layer's resource may `notify` another, which makes the notified resource
+    run `Set()` even though its own `Test()` reported it already in the desired state.
+    `dependsOn` is deliberately not restricted: it only orders resources that were going to run.
+  - `Reboot` — whether the runner may restart a remote target when a resource's `Set()` reports
+    `RebootRequired`. Without it the resource fails, the message says the `Set()` has already
+    been applied, and the machine is left running.
+
+  Each is enforced before the first resource of a file runs, and the ones whose value the runner
+  only holds at the moment of use — the remote computer, the Credential actions, the reboot — are
+  checked again immediately before a session is opened, a secret is read or a machine is
+  restarted. A Target action written as an expression is still never expanded; the computer name
+  beside it is now judged against every layer that contributed to the node, so a machine the
+  platform may reach but a team may not is refused there.
+- **`Get-DscCapabilityPolicyReport`** — a new exported command that says what a policy permits and
+  which layer each file and each resource declaration falls in, without compiling or running
+  anything. Every layer with the *effective* rule for every capability (the ones a layer does not
+  list shown as what `Default` resolves them to, not left blank), the file-to-layer and
+  `ResolutionPrecedence`-to-layer mapping, every resource the files declare with the layers that
+  declare it, and findings for the ways a policy ends up quietly ineffective: a layer whose
+  `Paths` match no file, a file no layer claims, a layer that may use a remote Target but may
+  reach no computer, a layer that may declare no resource type at all, `Default: Allow`, and any
+  declaration the policy would refuse. `-AsText` renders it for a person; otherwise it returns an
+  object whose `HasError` a pull-request pipeline can gate on. It reads the files rather than
+  performing Datum's merge, so it is advisory — the run is authoritative.
+
+### Changed
+
+- **The capability policy is no longer a preview.** The "(preview)" label is gone from the docs,
+  the wiki, the help text and the run log. Behaviour and the `Policy.yml` format are unchanged.
+- **Bypassing Datum has its own wiki page**, [Bypassing Datum](WikiSource/Bypassing-Datum.md):
+  how to run documents with `-BypassDatumPolicy`, why `-RunnerSettings` and not the document
+  supplies the settings, and when the run is refused.
+
+- **The documentation site is built with mdBook** (#111), like the Meridian docs: a sidebar,
+  full-text search (`S` or `/`), light and dark themes, and an animated background behind every
+  page that stays still for `prefers-reduced-motion`. `tools/check-site.js` checks every link and
+  anchor in the built site in place of MkDocs' strict mode. The Pages workflow now fails, with the
+  setting to change, when GitHub Pages is not set to deploy from GitHub Actions; until then
+  GitHub's Jekyll build of the branch replaced the site with the bare README.
+
+- The shipped example configurations and the documentation's `Datum.yml` examples declare
+  `ConfigurationVersion: 0.6` and `PipelineRunnerVersion: 1.2.0`.
+
+- **A policy violation names the node, the policy and the files of the layer that refused.** The
+  aggregate message that stops a file now reads `Capability policy: N violation(s) in node
+  '<node>'; no resource was run. Policy: '<path>' (<fingerprint>)`, and each violation appends the
+  configuration paths the denying layer owns in that node, read from the provenance record. A
+  pipeline log shows this message on its own, often for one of several nodes.
+- **A policy whose path patterns match nothing says so.** Compiling with a policy now warns for
+  each layer whose `Paths` match no file in the configuration, and for any file no layer claims.
+  Both were silent before: the files land in `(unclaimed)`, which denies everything, so the run
+  stopped for a reason that looked nothing like "your `Paths` have a typo".
+- **BREAKING for an existing preview policy.** A policy written against v1.3.0 still loads, but
+  under `Default: Deny` the five new capabilities resolve to `Deny` for every layer that does not
+  list them — and **a layer with no `Resources` rule may declare no resource at all**, so a
+  configuration that ran before can stop running until its policy is updated. That is the
+  fail-closed behaviour the `Default` key exists for. Run
+  `Get-DscCapabilityPolicyReport -ConfigurationPath <config> -AsText` and grant each layer what it
+  needs; see
+  [Upgrading a policy written for v1.3.0](docs/capability-policy.md#upgrading-a-policy-written-for-v130).
+- **The shipped `Example Policy Configuration` demonstrates all nine capabilities**, and its
+  platform resource no longer writes `computerName: $(variables('JumpHost'))`: the runner does not
+  expand expressions anywhere inside a `target` block, so that was a literal host name rather than
+  a lookup. Both the example's README and `docs/capability-policy.md` now say so, and the
+  integration suite makes each refusal the README claims.
+- **A provenance record must say which node it is for.** The record is found beside the compiled
+  file by name, and the runner's node name *is* that file's name, so the two never diverged on
+  their own — but a compiled file renamed after the compile, or a record copied in from another
+  output directory, would have been accepted as that file's record. The pre-run gate now compares
+  the record's `Node` against the compiled file's name and fails closed on a mismatch, so a policy
+  can only be enforced on the file its record was written for. Every record the compile has ever
+  written carries `Node`, so no existing record is invalidated.
+- **Run a configuration you compiled yourself, without a Datum hierarchy** (#106).
+  `Invoke-DscRunner -ConfigurationFile <path[]>` and `-ConfigurationDirectory <path>` take
+  documents of the shape the compile produces and run them as they are, skipping
+  `Build-DatumConfiguration`; both are mutually exclusive with the `Source` parameters. A caller
+  that already decides what the desired state is no longer has to write a Datum repository to get
+  at the per-resource loop. Everything after the compile is unchanged: the pre-parse Pipeline
+  Rules, conditions, `dependsOn`/`notify` ordering, lifecycle scripts, `reference()`/`using()`,
+  the report and the exit code. Three things follow from there being no hierarchy. The node name
+  is the document's file name without its extension, the same rule the compiled path uses, so two
+  documents in one run may not share one; `-NodeName` overrides it for a single document, and is
+  validated as a plain file name because the report files are named after it.
+  `PipelineRunnerSettings` come from the new
+  `-RunnerSettings` hashtable, never from the document — `AllowExecutionScripts` is a decision for
+  whoever starts the run, and a document that could grant it to itself would not be a gate; a
+  block left in a document is inert and now draws a warning naming the file, because silence let
+  it look as though those settings had taken effect. And the capability policy cannot
+  apply, because a layer is decided by where a file sits in the hierarchy — so, rather than let
+  that be inferred from the absence of layers, **`-BypassDatumPolicy` is required** for a
+  passthrough run. A run that takes it warns that the policy is bypassed and records
+  `PolicyBypassed` on every node's result and report document, so the step is auditable
+  afterwards. It grants no exception: when a `Datum.yml` and a `Policy.yml` sit together above
+  the documents the configuration is governed and the run is refused with or without the switch,
+  pointing at the Datum path instead; `-PolicyPath` and `-RequirePolicy` stay refused; and the
+  switch itself is refused on the Datum path, where the policy applies. A passthrough document is
+  code in the same sense a compiled one is ([trust model](docs/trust-model.md)). See
+  [Configuration Repository Layout](WikiSource/Configuration-Repository-Layout.md#running-a-configuration-you-compiled-yourself).
+
+## [1.5.0] - 2026-11-19
+
+### Changed
+
+- **A later run reuses the last run's DSC v3 resource list.** The one full discovery each run
+  made (`dsc resource list`, about three seconds on a hosted Windows agent) is saved under the
+  user's own cache directory, keyed on the `dsc` executable, `PATH`, `PSModulePath` and the
+  times of the directories they name. A run with the same key reads it instead, so a pipeline
+  that tests, sets and tests again pays for discovery once. A manifest that has changed since,
+  or a narrowed call dsc cannot find, makes the next run list again.
+  `PIPELINERUNNER_DSC_DISCOVERY_CACHE=0` turns it off. See
+  [DSC v3 support](docs/dsc-v3.md#the-resource-list-saved-between-runs).
+- **The saved DSC v3 resource list notices more, keeps less, and is trusted less.** Three
+  follow-ups to #102: the fingerprint now covers each module directory inside a `PSModulePath`
+  directory, so installing a second version of a module already there (which moves
+  `Modules/<module>`'s time but not `Modules`') makes the next run list again; writing a list
+  removes the ones past the age limit and any temporary file an interrupted write left behind,
+  so the cache directory no longer grows as `PATH` and installed modules change; and a list read
+  from disk is only acted on when the manifest it names is somewhere dsc searches (a directory
+  on `PATH` or `PSModulePath`, or beside `dsc`), because that file decides which manifest is
+  copied and a manifest decides which executable dsc runs. A manifest elsewhere is not an error:
+  the list is dropped and dsc is asked again.
+
+## [1.4.0] - 2026-11-18
+
+### Changed
+
+- **DSC v3 runs start far fewer processes.** Every `dsc resource` call used to run dsc's full
+  resource discovery, which in dsc 3.3 starts a second PowerShell for the
+  `Microsoft.PowerShell/Discover` extension, even for a native resource. On a hosted Windows
+  agent that was seconds per call, and the runner made two or three calls per resource. Now the
+  `DscV3` engine runs the full discovery once per run, and calls dsc for a plain
+  command resource with `DSC_RESOURCE_PATH` pointing at that resource's manifest alone
+  (`Resolve-DscV3ResourcePath`), copied into an unguessable, owner-only staging directory in the temp
+  directory. A narrowed `test` or `get` that dsc reports as not found (its own error line, no result) is
+  repeated once with full discovery; a `set` never is. Adapted resources, adapters, groups, remote targets and an
+  operator's own `DSC_RESOURCE_PATH` keep full discovery; `PIPELINERUNNER_DSC_FULL_DISCOVERY=1`
+  turns the narrowing off. See [DSC v3 support](docs/dsc-v3.md#resource-discovery).
+- **No `get` after `test` or `set` when the engine already reported the state.** An engine
+  result may carry `CurrentState` (a new, optional `[DscMethodResult]` field); the `DscV3` engine
+  fills it from `test`'s `actualState` and `set`'s `afterState`, in the shape `dsc resource get`
+  returns, and the runner stores it for `reference()`, `using()` and the report instead of calling
+  `get`. A resource with a `postExecutionScript`, a failed `set`, and an engine that reports no
+  state (`DscV2` and custom engines today) still get the `get` call.
+- **Each returned result record says `Drifted` and `SetInvoked`.** The objects `Start-DscRunner`
+  and `Invoke-DscRunner` return now carry the two values the report document has had since #85,
+  so a caller that runs `Set` learns what changed from that one run instead of running `Test`
+  first. The CSV and JSON files `Start-DscRunner` writes under `-ReportPath` keep their columns.
+
+### Added
+
+- **Documentation site.** The README, the guides under `docs/`, the wiki pages under `WikiSource/`,
+  the generated command reference, the example configurations and every other README are published
+  as one searchable site at <https://zanattamichael.github.io/Dsc.PipelineRunner/>, built with
+  Material for MkDocs from a source that `tools/build-site.js` discovers and assembles: the
+  navigation and a Resources page are generated from the files, so a new document gets onto the
+  site by adding the file; links are rewritten; the home page has an animated hero and the site
+  respects `prefers-reduced-motion`. `.github/workflows/Pages.yml` publishes it on pushes to `main`;
+  `.github/workflows/Docs-Site.yml` builds it in strict mode on every pull request, so a broken link
+  fails the pull request. The one-time repository setting it needs (Settings > Pages > Source:
+  GitHub Actions) is described in `docs/documentation-site.md`. The wiki is still published to the
+  GitHub wiki by the Release workflow, unchanged.
 
 ## [1.3.1] - 2026-11-17
 

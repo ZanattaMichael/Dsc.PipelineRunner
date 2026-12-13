@@ -25,6 +25,16 @@ Specifies the mode of operation. Valid values are 'Test' (default) and 'Set'.
 .PARAMETER ReportPath
 Optional directory for saving the report. When provided, a CSV and a JSON report are written for the configuration.
 
+.PARAMETER NodeName
+The node name for this run. Defaults to the configuration file's base name, which is what the
+Datum compile produces. Supplied only by a passthrough caller (issue #106) whose file is not
+named after its node. It is written into the report file names, so it is validated as a file name.
+
+.PARAMETER PolicyBypassed
+Set by Invoke-DscRunner when a passthrough run declared -BypassDatumPolicy (issue #106). It does
+not change what runs; it records on the result and in the report document that the capability
+policy was stepped outside for this run.
+
 .PARAMETER Engine
 Execution engine action (Actions/Engine/<Engine>.ps1). 'Auto' opts in to detection; default is Invoke-DscResource (DscV2).
 
@@ -68,14 +78,26 @@ function Start-DscRunner {
         [string] $EngineVersion, # Optional resource version hint that biases 'Auto' engine selection by major version.
         [scriptblock] $EngineAction, # Optional inline engine override; takes precedence over -Engine.
         [scriptblock] $ReportAction, # Optional inline reporter; receives the report document for this file.
-        [hashtable] $Policy, # Optional capability policy (Import-CapabilityPolicy); preview, issue #86 Part B.
+        [hashtable] $Policy, # Optional capability policy (Import-CapabilityPolicy); issue #86 Part B.
 
         # Resolved PipelineRunnerSettings (#57 §2/§3/§4), e.g. AllowExecutionScripts, Reboot,
         # Target. Invoke-DscRunner resolves this once from Datum.yml (pre-compile, since it is
         # not present in a compiled per-node YAML file) and passes it through; a direct caller
         # of Start-DscRunner may also supply it. Defaults are applied throughout when absent, so
         # every key stays optional and today's behavior is unchanged when this is not supplied.
-        [hashtable] $RunnerSettings = @{}
+        [hashtable] $RunnerSettings = @{},
+
+        # The node name for this run (#106). Optional: when omitted it is the configuration
+        # file's base name, which is what the Datum compile produces (one <node>.yml per node,
+        # named for the node) and what every caller got before this parameter existed. A
+        # passthrough caller whose file is not named after its node supplies it here.
+        [string] $NodeName,
+
+        # Set when this run declared -BypassDatumPolicy (#106): a passthrough document, which has
+        # no layers for a capability policy to be decided over, running with the caller's explicit
+        # say-so. Recorded on the result and in the report document so the bypass is visible to
+        # someone auditing the run afterwards, not only in the console.
+        [switch] $PolicyBypassed
     )
 
     # Informational output is the pipeline log's signal channel; make it visible by default
@@ -205,7 +227,22 @@ function Start-DscRunner {
 
     # Run-level bookkeeping. Results are structured records, deduplicated by the
     # (ConfigurationFile, ResourceType, InstanceName) tuple so a resource is counted once.
-    $nodeName    = [System.IO.Path]::GetFileNameWithoutExtension($FilePath)
+    # The node name. NOTE: $NodeName (the parameter above) and $nodeName are the SAME variable,
+    # because PowerShell variable names are case-insensitive. That is deliberate here: resolving
+    # it once at the top means every use below - the result records, the nodeName() accessor, the
+    # report file names and the reporter context - reads the resolved value with no second path.
+    if ([string]::IsNullOrWhiteSpace($NodeName)) {
+        $nodeName = [System.IO.Path]::GetFileNameWithoutExtension($FilePath)
+    }
+    elseif ($NodeName -notmatch '^[^/\\:*?"<>|\x00-\x1F]+$' -or $NodeName.StartsWith('.') -or
+            $NodeName -match '\.\.' -or $NodeName -ne $NodeName.Trim()) {
+        # A node name becomes a file name: the report is written as <node>.csv, <node>.report.json,
+        # <node>.state.json and <node>.rsop.json under -ReportPath. Held to the same rule
+        # Resolve-DscDatumProject applies to a node name, for the same reason - a path separator,
+        # a wildcard, '..' or a leading '.' must not be able to steer a report write out of the
+        # report directory.
+        throw "[Start-DscRunner] The node name '$($NodeName -replace '[\x00-\x1F]', '?')' is not a valid file name (path separators, wildcard characters, '..' and a leading '.' are not allowed); the node name is written into this run's report file names."
+    }
     $results     = [System.Collections.Generic.List[pscustomobject]]::new()
     $resultIndex = [System.Collections.Generic.Dictionary[string, pscustomobject]]::new([System.StringComparer]::Ordinal)
     $runStatus   = 'Completed'
@@ -313,6 +350,9 @@ function Start-DscRunner {
                 TotalResources    = $totalTasks
                 Result            = (& $newReportEntry $Record)
             }
+            # #106: as in the file's report document, present only when the bypass is in effect,
+            # so a receiver following the stream learns it before the final document arrives.
+            if ($PolicyBypassed) { $eventDocument['PolicyBypassed'] = $true }
             foreach ($streamTarget in $streamTargets) {
                 try {
                     $streamArguments = $streamTarget.Target
@@ -413,6 +453,26 @@ function Start-DscRunner {
         if ($null -ne $sectionValue -and $sectionValue -isnot [System.Collections.IDictionary]) {
             throw "[Start-DscRunner] The '$mappingSection' section of '$FilePath' must be a mapping of names to values, not a $($sectionValue.GetType().Name)."
         }
+    }
+
+    # A PipelineRunnerSettings block in a configuration file is INERT: the runner's settings come
+    # from -RunnerSettings, which Invoke-DscRunner resolves from Datum.yml before the compile or
+    # takes from a passthrough caller. The compile strips the block by design, so finding one here
+    # means someone handed the runner a hierarchy file instead of a compiled one, or left the block
+    # in a document they wrote - and silence would let them believe those settings took effect.
+    # Warned once per document (this runs once per file), and not an error: the document is
+    # otherwise valid.
+    $settingsBlock = $null
+    if ($pipeline -is [System.Collections.IDictionary]) {
+        foreach ($pipelineKey in @($pipeline.Keys)) {
+            if ([string]$pipelineKey -ieq 'PipelineRunnerSettings') { $settingsBlock = $pipeline[$pipelineKey]; break }
+        }
+    }
+    elseif ($null -ne $pipeline -and $pipeline.PSObject.Properties['PipelineRunnerSettings']) {
+        $settingsBlock = $pipeline.PipelineRunnerSettings
+    }
+    if ($null -ne $settingsBlock) {
+        Write-Warning "[Start-DscRunner] '$([System.IO.Path]::GetFileName($FilePath))' carries a PipelineRunnerSettings block. It is IGNORED: a configuration file's settings are never read from the file itself. A compiled configuration has no such block (the compile strips it), and a run's settings come from Datum.yml for a compiled run or from Invoke-DscRunner -RunnerSettings for a passthrough one. Move these settings to -RunnerSettings, or compile this configuration through Datum, or remove the block."
     }
 
     # Clear any existing data in these hashtables before populating them
@@ -516,9 +576,16 @@ function Start-DscRunner {
         elseif ($Value -is [System.Collections.IEnumerable]) { foreach ($item in $Value) { & $collectStrings $item } }
     }
 
-    # Capability policy (preview, #86 Part B). $policyProvenance stays $null when no policy is set.
+    # Capability policy (#86 Part B). $policyProvenance stays $null when no policy is set.
     $policyProvenance = $null
     $policyExpressionTargets = @{}
+    # A short identifier for the policy, for messages. Defensive about the length: a direct caller
+    # may hand over a hashtable this module did not build.
+    $policyFingerprint = if ($Policy) {
+        $sha = [string]$Policy.Sha256
+        if ($sha.Length -ge 12) { $sha.Substring(0, 12) } elseif ($sha) { $sha } else { 'unknown' }
+    }
+    else { 'unknown' }
 
     try {
         # Before anything runs: every policy violation in this file, in one pass. A file that
@@ -526,11 +593,14 @@ function Start-DscRunner {
         if ($Policy) {
             $policyCheck = Get-RunPolicyViolation -Policy $Policy -FilePath $FilePath -Task @($tasks) -DefaultTargetAction $defaultTargetAction -Engine ([string]$resolvedEngine) -HasEngineAction:([bool]$EngineAction)
             if ($policyCheck.Violations.Count -gt 0) {
-                throw "Capability policy: $($policyCheck.Violations.Count) violation(s); no resource was run.`n  - $($policyCheck.Violations -join "`n  - ")"
+                # Name the node and the policy that refused it: a pipeline log shows this message
+                # on its own, often for one of several nodes, and 'which policy, which node' is
+                # the first thing the reader needs.
+                throw "Capability policy: $($policyCheck.Violations.Count) violation(s) in node '$nodeName'; no resource was run. Policy: '$($Policy.Path)' ($policyFingerprint).`n  - $($policyCheck.Violations -join "`n  - ")"
             }
             $policyProvenance = $policyCheck.Provenance
             $policyExpressionTargets = $policyCheck.ExpressionTargets
-            Write-Information "Capability policy: the file complies (policy $(([string]$Policy.Sha256).Substring(0, 12)))." -Tags $infoTag
+            Write-Information "Capability policy: the file complies (policy $policyFingerprint)." -Tags $infoTag
         }
 
         if ($Mode -eq 'DryRun' -and -not $EngineAction -and -not (& $actionExists 'Engine' $resolvedEngine)) {
@@ -771,6 +841,21 @@ function Start-DscRunner {
             $resourceStatus = 'OK'
             $resourceError = $null
 
+            # Capability policy, at the point of use: a resourceCredential resolves a secret out
+            # of a vault, an environment variable or the configuration and injects it into the
+            # resource's properties. Checked before the properties are touched, so nothing is read
+            # for a resource whose layers may not use that Credential action.
+            if ($Policy -and $policyProvenance -and $null -ne $task.resourceCredential) {
+                $policyCredentialAction = if ($task.resourceCredential -is [System.Collections.IDictionary] -and -not [string]::IsNullOrWhiteSpace([string]$task.resourceCredential.action)) { [string]$task.resourceCredential.action } else { 'Environment' }
+                $policyCredentialMessage = Test-ResourceCapabilityPolicy -Policy $Policy -Provenance $policyProvenance -ResourceKey $resourceKey -Capability 'Credentials' -Value $policyCredentialAction -Subject 'the Credential action'
+                if ($policyCredentialMessage) {
+                    Write-Error "[Start-DscRunner] $policyCredentialMessage" -ErrorAction Continue
+                    & $recordResult $task.type $task.name 'FAIL' $resourceStopwatch.ElapsedMilliseconds $policyCredentialMessage
+                    Write-Information ("[{0}/{1}] FAIL {2} ({3}ms) - {4}" -f $TaskCounter, $totalTasks, $logKey, $resourceStopwatch.ElapsedMilliseconds, (& $safeText $policyCredentialMessage)) -Tags $infoTag
+                    continue
+                }
+            }
+
             # Resolve the properties in two passes. Expand-Parameters runs first and does
             # whole-scalar substitution of `<params=Name>` tokens, so a parameter keeps its
             # type (a number stays a number, a hashtable stays a hashtable). Expand-HashTable
@@ -834,6 +919,32 @@ function Start-DscRunner {
                     Write-Error "[Start-DscRunner] $policyTargetMessage" -ErrorAction Continue
                     & $recordResult $task.type $task.name 'FAIL' $resourceStopwatch.ElapsedMilliseconds $policyTargetMessage
                     Write-Information ("[{0}/{1}] FAIL {2} ({3}ms) - {4}" -f $TaskCounter, $totalTasks, $logKey, $resourceStopwatch.ElapsedMilliseconds, (& $safeText $policyTargetMessage)) -Tags $infoTag
+                    continue
+                }
+            }
+
+            # Capability policy, at the point of use: the machine this resource is about to reach
+            # and the Credential action it is about to resolve. The pre-run check saw the same
+            # literal text - the runner expands expressions in a resource's properties only,
+            # never inside its 'target' block - so this is mostly defence in depth. It is the
+            # only gate for a resource whose Target action was not knowable before the run: that
+            # widens the question to every layer that contributed to the node, any of which could
+            # have supplied the value, and a machine one of them may not reach is refused here.
+            if ($Policy -and $policyProvenance -and $targetAction -ne 'Local') {
+                $policyUseMessage = Test-ResourceCapabilityPolicy -Policy $Policy -Provenance $policyProvenance -ResourceKey $resourceKey `
+                    -Capability 'RemoteTargets' -Value ([string]$task.target.computerName) -Subject 'the remote Target computer' `
+                    -FromExpression:([bool]$policyExpressionTargets[$resourceKey])
+
+                if (-not $policyUseMessage -and $task.target.credential) {
+                    $policyTargetCredentialAction = if ($task.target.credential -is [System.Collections.IDictionary] -and -not [string]::IsNullOrWhiteSpace([string]$task.target.credential.action)) { [string]$task.target.credential.action } else { 'Environment' }
+                    $policyUseMessage = Test-ResourceCapabilityPolicy -Policy $Policy -Provenance $policyProvenance -ResourceKey $resourceKey `
+                        -Capability 'Credentials' -Value $policyTargetCredentialAction -Subject 'the Credential action'
+                }
+
+                if ($policyUseMessage) {
+                    Write-Error "[Start-DscRunner] $policyUseMessage" -ErrorAction Continue
+                    & $recordResult $task.type $task.name 'FAIL' $resourceStopwatch.ElapsedMilliseconds $policyUseMessage
+                    Write-Information ("[{0}/{1}] FAIL {2} ({3}ms) - {4}" -f $TaskCounter, $totalTasks, $logKey, $resourceStopwatch.ElapsedMilliseconds, (& $safeText $policyUseMessage)) -Tags $infoTag
                     continue
                 }
             }
@@ -945,7 +1056,20 @@ function Start-DscRunner {
                     # runner itself is on would kill the run mid-file), so it fails the resource
                     # and stops the rest of the file unless the policy explicitly says to ignore it.
                     if ($result.RebootRequired) {
-                        if ($session -and $session.IsRemote) {
+                        # Capability policy: restarting a machine is the most disruptive thing the
+                        # runner does, and the only one it does on its own initiative. A layer
+                        # without the Reboot capability gets a failed resource instead, with the
+                        # target left running and its Set() already applied.
+                        $policyRebootMessage = $null
+                        if ($Policy -and $policyProvenance -and $session -and $session.IsRemote) {
+                            $policyRebootMessage = Test-ResourceCapabilityPolicy -Policy $Policy -Provenance $policyProvenance -ResourceKey $resourceKey -Capability 'Reboot' -Subject 'a restart of its remote Target'
+                        }
+                        if ($policyRebootMessage) {
+                            $resourceStatus = 'FAIL'
+                            $resourceError = "$policyRebootMessage The resource's Set() has already been applied; the target was not restarted, so it may need one before it is in the desired state."
+                            Write-Error "[Start-DscRunner] $resourceError" -ErrorAction Continue
+                        }
+                        elseif ($session -and $session.IsRemote) {
                             Write-Information "Reboot required on remote target [$($session.ComputerName)] after resource [$logKey]; restarting and waiting..." -Tags $infoTag
                             $restartParams = @{ ComputerName = $session.ComputerName; Wait = $true; Force = $true; ErrorAction = 'Stop' }
                             if ($task.target.credential -and $session.PSSession -and $session.PSSession.Credential) {
@@ -1037,18 +1161,32 @@ function Start-DscRunner {
                 & $sbPostExecutionScript
             }
 
-            # Execute the 'Get' method to retrieve the current state of the resource.
-            # A failed 'Get' should not abort the run; record $null and continue.
-            try {
-                $getResult = Invoke-EngineAction -Method 'Get' -ModuleName $module -Name $resourceType -Property $Property @engineArgs
-                # Store the engine's raw current-state output so downstream reference
-                # expansion sees exactly the same shape it did before the engine seam.
-                $output_var = $getResult.Raw
-                Write-Verbose "Retrieved current state with 'Get' method for DSC resource: [$logKey]"
+            # The resource's current state, for reference(), using() and the report. An engine
+            # whose Test or Set already reported it (dsc.exe does, in the shape its 'Get'
+            # returns) hands it over as CurrentState, and a separate 'Get' would only ask the
+            # same question again - one more engine call per resource, which for DSC v3 is one
+            # more dsc process. A postExecutionScript may have changed the resource after the
+            # engine reported, and a Set that failed may have changed part of it after the Test
+            # that $result still holds, so in either case 'Get' still runs.
+            $setFailed = $setInvoked -and $resourceStatus -eq 'FAIL'
+            if ($null -ne $result.CurrentState -and $null -eq $task.postExecutionScript -and -not $setFailed) {
+                $output_var = $result.CurrentState
+                Write-Verbose "Took the current state from the '$(if ($setInvoked) { 'Set' } else { 'Test' })' result for DSC resource: [$logKey]"
             }
-            catch {
-                Write-Error "[Start-DscRunner] 'Get' method failed for resource [$logKey]: $((& $safeText $_.Exception.Message))" -ErrorAction Continue
-                $output_var = $null
+            else {
+                # Execute the 'Get' method to retrieve the current state of the resource.
+                # A failed 'Get' should not abort the run; record $null and continue.
+                try {
+                    $getResult = Invoke-EngineAction -Method 'Get' -ModuleName $module -Name $resourceType -Property $Property @engineArgs
+                    # Store the engine's raw current-state output so downstream reference
+                    # expansion sees exactly the same shape it did before the engine seam.
+                    $output_var = $getResult.Raw
+                    Write-Verbose "Retrieved current state with 'Get' method for DSC resource: [$logKey]"
+                }
+                catch {
+                    Write-Error "[Start-DscRunner] 'Get' method failed for resource [$logKey]: $((& $safeText $_.Exception.Message))" -ErrorAction Continue
+                    $output_var = $null
+                }
             }
 
             # Store the output of the 'Get' operation in a reference table for later use
@@ -1162,6 +1300,9 @@ function Start-DscRunner {
             StateCapture      = $reportState
             Results           = @($reportResults)
         }
+        # #106: added only when the bypass is in effect, so a compiled run's report document is
+        # exactly what it has always been and the two cannot be confused.
+        if ($PolicyBypassed) { $reportContract['PolicyBypassed'] = $true }
 
         # Dry run: the resultant configuration (RSOP). What this file resolves to after the
         # Datum merge, composite expansion, ordering and (where it does not need run-time
@@ -1308,6 +1449,17 @@ function Start-DscRunner {
         }
     }
 
+    # Each returned record also says whether the resource had drifted and whether Set ran, so a
+    # caller that applies (Set) learns what changed from this one run instead of running Test
+    # first to find out. Added after the CSV and JSON files are written, so their columns are
+    # unchanged; the report document has carried the same two values since #85.
+    foreach ($record in $results) {
+        $detail = $null
+        $null = $resourceDetails.TryGetValue(('{0}|{1}|{2}' -f $record.ConfigurationFile, $record.ResourceType, $record.InstanceName), [ref]$detail)
+        $record | Add-Member -NotePropertyName Drifted -NotePropertyValue $(if ($detail) { [bool]$detail.Drifted } else { $null }) -Force
+        $record | Add-Member -NotePropertyName SetInvoked -NotePropertyValue $(if ($detail) { [bool]$detail.SetInvoked } else { $false }) -Force
+    }
+
     # Emit the structured run result so callers (Invoke-DscRunner / Invoke-DscPipelineRunner)
     # can aggregate outcomes across configuration files, surface a machine-readable report and
     # set a non-zero exit code on failure.
@@ -1329,6 +1481,12 @@ function Start-DscRunner {
     # Test or Set run keeps exactly the properties it has always had.
     if ($Mode -eq 'DryRun') {
         $runResult | Add-Member -NotePropertyName Rsop -NotePropertyValue $rsopDocument
+    }
+
+    # #106: likewise added only when the capability policy was bypassed, so a compiled run's
+    # result keeps exactly the properties it has always had and an auditor can tell them apart.
+    if ($PolicyBypassed) {
+        $runResult | Add-Member -NotePropertyName PolicyBypassed -NotePropertyValue $true
     }
 
     return $runResult
