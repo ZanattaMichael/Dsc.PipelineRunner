@@ -362,7 +362,11 @@ function Start-DscRunner {
                     $streamTarget.StreamFailed = $true
                     $streamProblem = "Reporter '$($streamTarget.Label)' failed on a resource event for '$FilePath' and receives no more of them for this file: $((& $safeText $_.Exception.Message))"
                     if (-not $streamState.Problem) { $streamState.Problem = $streamProblem }
-                    Write-Error "[Start-DscRunner] $streamProblem" -ErrorAction Continue
+                    # A warning, not an error: an error record would fail a pipeline step that runs
+                    # with failOnStderr or a caller's ErrorActionPreference 'Stop', and streaming
+                    # must not affect the run. Only OnError: Fail asks for a reporter to count.
+                    if ($reportOnError -ieq 'Fail') { Write-Error "[Start-DscRunner] $streamProblem" -ErrorAction Continue }
+                    else { Write-Warning "[Start-DscRunner] $streamProblem" }
                 }
             }
         }

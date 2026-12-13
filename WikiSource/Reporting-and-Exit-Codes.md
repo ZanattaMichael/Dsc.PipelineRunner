@@ -395,7 +395,7 @@ resource event document:
 | `SchemaVersion` | `1.0`, the same contract as the report document. |
 | `Event` | `Resource`. The file's report document has no `Event` field, which is how a receiver tells the two apart. |
 | `NodeName`, `ConfigurationFile`, `Mode`, `Engine`, `StateCapture` | As in the report document. |
-| `Sequence` | 1 for the first event sent for this file, then 2, and so on. |
+| `Sequence` | 1 for the first event sent for this file, then 2, and so on. It counts events, not resources. |
 | `TotalResources` | How many resources the file has, so a receiver can show progress. |
 | `Result` | The resource, in exactly the shape of an entry in the report document's `Results`, including `State` when state capture is on. |
 | `PolicyBypassed` | `true`, and present only, when the run bypassed the capability policy, as in the report document. |
@@ -406,15 +406,18 @@ What to expect:
   reached the engine. An event is sent after the resource's `Set`, post-condition and `Get`
   have finished, not between them.
 - **The file's report document is still sent at the end and is the authoritative record.** If
-  a resource is recorded twice in one file, an event is sent each time and the later one
-  replaces the earlier, as it does in the document.
+  a resource is recorded twice in one file, an event is sent each time: treat a later event for
+  the same `ConfigurationFile`, `ResourceType` and `InstanceName` as superseding the earlier
+  one, as the document does. `Sequence` counts events, so it can then pass `TotalResources`.
+  Today a duplicate declaration is collapsed before the run, so this does not happen.
 - **The same redaction applies.** Messages are scrubbed and captured state is redacted before
   an event is built, exactly as for the report document.
 - **A reporter that fails on a resource event** is reported once and receives no more resource
   events for that file, so an unreachable endpoint does not add an error and a timeout to every
-  remaining resource. It is still given the file's report document. No resource result is
-  affected. With `OnError: Fail` the file is marked `ReportFailed`, even if the final document
-  was then delivered, because the stream had a gap.
+  remaining resource. The failure is a warning, so a step run with `failOnStderr` does not
+  fail. It is still given the file's report document. No resource result is affected. With
+  `OnError: Fail` it is an error and the file is marked `ReportFailed`, even if the final
+  document was then delivered, because the stream had a gap.
 - **Reporters run in the runner's process, one after another**, so a slow reporter slows the
   run. `Webhook` therefore gives a resource event one attempt and a 10 second timeout
   (`StreamMaxAttempts`, `StreamTimeoutSeconds`), instead of the three attempts and 30 seconds

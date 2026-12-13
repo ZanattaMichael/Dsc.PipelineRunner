@@ -14,8 +14,8 @@ All notable changes to this project will be documented in this file.
   the report document, redacted the same way; `PolicyBypassed` when the run bypassed the
   capability policy). The file's report document is still sent at the end
   and is unchanged. A reporter that fails on a resource event is reported once, receives no more
-  events for that file and cannot change a result; with `Report.OnError: Fail` the file is marked
-  `ReportFailed`. `Webhook` gives a resource event one attempt and a 10 second timeout
+  events for that file and cannot change a result. That failure is a warning; with
+  `Report.OnError: Fail` it is an error and the file is marked `ReportFailed`. `Webhook` gives a resource event one attempt and a 10 second timeout
   (`StreamMaxAttempts`, `StreamTimeoutSeconds`); `JUnit` and `Summary` ignore resource events.
   Off by default, so an existing configuration and an existing reporter behave as before.
 

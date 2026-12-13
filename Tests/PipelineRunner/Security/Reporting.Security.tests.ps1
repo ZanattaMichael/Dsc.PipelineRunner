@@ -114,10 +114,12 @@ Describe "Security: reports, captured state and reporters" -Tag Unit, Security {
         $Global:ReportSecDocuments = [System.Collections.Generic.List[object]]::new()
         Mock -CommandName Write-Information -MockWith { param($MessageData) $Global:ReportSecLog.Add([string]$MessageData) }
         Mock -CommandName Write-Error -MockWith { param($Message) $Global:ReportSecLog.Add([string]$Message) }
+        $Global:ReportSecWarnings = [System.Collections.Generic.List[string]]::new()
+        Mock -CommandName Write-Warning -MockWith { param($Message) $Global:ReportSecWarnings.Add([string]$Message) }
     }
 
     AfterAll {
-        Remove-Variable -Name ReportSecLog, ReportSecDocuments, ReportSecRequests -Scope Global -ErrorAction SilentlyContinue
+        Remove-Variable -Name ReportSecLog, ReportSecWarnings, ReportSecDocuments, ReportSecRequests -Scope Global -ErrorAction SilentlyContinue
     }
 
     Context "state capture is opt-in and the existing files are unchanged" {
@@ -587,6 +589,26 @@ Describe "Security: reports, captured state and reporters" -Tag Unit, Security {
             foreach ($resourceEvent in @($Global:ReportSecEvents | Where-Object Event -eq 'Resource')) { $resourceEvent.Document.Contains('PolicyBypassed') | Should -BeFalse }
         }
 
+        It "sends one event per ConfigurationFile|ResourceType|InstanceName, matching the file's entry for it" {
+            # The runner replaces an earlier record for the same key, so a later event for a key
+            # would supersede the earlier one (see the wiki). Today the dependency sort keeps one
+            # task per type and name, so a duplicate declaration is recorded, and streamed, once.
+            $json = @{ resources = @(
+                    @{ name = 'twice'; type = 'Test/Res'; preCondition = '1 -ne 1'; properties = @{ kind = 'steady' } }
+                    @{ name = 'twice'; type = 'Test/Res'; properties = @{ kind = 'steady' } }
+                ) } | ConvertTo-Json -Depth 8
+            $file = New-ConfigFile -Name 'stream-twice.json' -Json $json
+            $null = Start-DscRunner -FilePath $file -Mode Test -EngineAction $script:engine -ReportAction $script:recorder -RunnerSettings @{ Report = @{ Stream = $true } }
+
+            $resourceEvents = @($Global:ReportSecEvents | Where-Object Event -eq 'Resource')
+            $resourceEvents.Count | Should -Be 1
+            $resourceEvents[0].Document.Sequence | Should -Be 1
+            $resourceEvents[0].Document.TotalResources | Should -Be 1
+            $final = ($Global:ReportSecEvents | Where-Object Event -eq 'File').Document
+            @($final.Results).Count | Should -Be 1
+            ($resourceEvents[0].Document.Result | ConvertTo-Json -Depth 20 -Compress) | Should -BeExactly (@($final.Results)[0] | ConvertTo-Json -Depth 20 -Compress)
+        }
+
         It "sends an event for a resource that is skipped or fails before it reaches the engine" {
             $json = @{ resources = @(
                     @{ name = 'skipped'; type = 'Test/Res'; preCondition = '1 -ne 1'; properties = @{ kind = 'steady' } }
@@ -643,7 +665,9 @@ Describe "Security: reports, captured state and reporters" -Tag Unit, Security {
             $result.FailCount | Should -Be $baseline.FailCount
             # One failed resource event, none for the second resource, and still the file's document.
             @($Global:ReportSecEvents | ForEach-Object Event) | Should -Be @('Resource', 'File')
-            @($Global:ReportSecLog | Where-Object { $_ -match 'failed on a resource event' }).Count | Should -Be 1
+            # Reported once, as a warning: an error record could fail a step run with failOnStderr.
+            @($Global:ReportSecWarnings | Where-Object { $_ -match 'failed on a resource event' }).Count | Should -Be 1
+            @($Global:ReportSecLog | Where-Object { $_ -match 'failed on a resource event' }).Count | Should -Be 0
         }
 
         It "marks the file ReportFailed for an undelivered resource event when OnError is Fail" {
@@ -654,6 +678,8 @@ Describe "Security: reports, captured state and reporters" -Tag Unit, Security {
 
             $result.Status | Should -Be 'ReportFailed'
             $result.ErrorMessage | Should -Match 'failed on a resource event'
+            # OnError: Fail asked for it to count, so it is an error.
+            @($Global:ReportSecLog | Where-Object { $_ -match 'failed on a resource event' }).Count | Should -Be 1
             $result.PassCount | Should -Be 1
             $result.FailCount | Should -Be 1
         }
