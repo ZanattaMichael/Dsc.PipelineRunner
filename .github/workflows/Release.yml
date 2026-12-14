@@ -282,6 +282,37 @@ jobs:
           ReleaseBranch: main
           MainGitBranch: main
 
+      # Create_ChangeLog_GitHub_PR prints a refused PR (e.g. 403 "GitHub Actions is not permitted
+      # to create or approve pull requests") in red but still succeeds. Check for the PR and warn
+      # on the run when the branch was pushed without one. A warning, not a failure: the release
+      # has already been published by this point.
+      - name: Check changelog roll-over pull request
+        if: env.IsPrerelease == 'false'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $repo = $env:GITHUB_REPOSITORY
+          $branch = "updateChangelogAfterv$env:ModuleVersion"
+          gh api "repos/$repo/branches/$branch" --silent 2>$null
+          if ($LASTEXITCODE -ne 0) {
+              Write-Host "No $branch branch was pushed; nothing to check."
+              exit 0
+          }
+          $count = gh api "repos/$repo/pulls?state=all&head=$($env:GITHUB_REPOSITORY_OWNER):$branch" --jq 'length'
+          if ($LASTEXITCODE -ne 0) {
+              Write-Host "::warning title=Changelog roll-over::Could not check for a pull request from $branch. Check that CHANGELOG.md was rolled over for v$env:ModuleVersion."
+              exit 0
+          }
+          if ([int]$count -gt 0) {
+              Write-Host "Changelog roll-over pull request exists for $branch."
+              exit 0
+          }
+          $url = "$env:GITHUB_SERVER_URL/$repo/compare/main...$branch"
+          $message = "The changelog roll-over branch $branch was pushed but no pull request was created, so CHANGELOG.md on main still lists v$env:ModuleVersion under [Unreleased]. Open it by hand: $url. To fix for future releases, allow GitHub Actions to create pull requests (Settings > Actions > General > Workflow permissions)."
+          Write-Host "::warning title=Changelog roll-over PR not created::$message"
+          "### Changelog roll-over PR not created", '', $message | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+
       - name: Upload release package
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
