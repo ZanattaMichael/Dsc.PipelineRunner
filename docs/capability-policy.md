@@ -16,7 +16,7 @@ the [trust model](trust-model.md).
 
 ## Version requirements
 
-- `Dsc.PipelineRunner` 1.3.0 or later; the `Settings` block needs 1.5.1. An older module does
+- `Dsc.PipelineRunner` 1.3.0 or later; the `Settings` block needs 1.6.0. An older module does
   not look for `Policy.yml` and ignores it silently.
 - `PipelineRunnerSettings` at `ConfigurationVersion: 0.6` and `PipelineRunnerVersion: 1.2.0` or
   later. Older values still compile and the policy is still enforced, but the run warns and names

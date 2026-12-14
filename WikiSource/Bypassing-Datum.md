@@ -29,7 +29,7 @@ Invoke-DscRunner -ConfigurationDirectory .\out -BypassDatumPolicy -RunnerSetting
 
 ## Version requirements
 
-Bypassing Datum needs `Dsc.PipelineRunner` **1.5.1 or later**. An older module does not know
+Bypassing Datum needs `Dsc.PipelineRunner` **1.6.0 or later**. An older module does not know
 `-BypassDatumPolicy`, `-ConfigurationFile` or `-ConfigurationDirectory`, and fails with a
 parameter error. A bypass run has no `Datum.yml`, so `ConfigurationVersion` and
 `PipelineRunnerVersion` are not checked. Keep them at `0.6` / `1.2.0` in the configurations you

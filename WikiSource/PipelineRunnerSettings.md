@@ -59,8 +59,8 @@ needs current `PipelineRunnerSettings` values:
 
 | Feature | `Dsc.PipelineRunner` | `ConfigurationVersion` / `PipelineRunnerVersion` |
 |---|---|---|
-| [Capability policy](Capability-Policy) | 1.3.0 or later (`Settings` block: 1.5.1) | `0.6` / `1.2.0` or later |
-| [Bypassing Datum](Bypassing-Datum) | 1.5.1 or later | Not checked (no `Datum.yml`) |
+| [Capability policy](Capability-Policy) | 1.3.0 or later (`Settings` block: 1.6.0) | `0.6` / `1.2.0` or later |
+| [Bypassing Datum](Bypassing-Datum) | 1.6.0 or later | Not checked (no `Datum.yml`) |
 
 **Older configurations are not broken.** Any `ConfigurationVersion` from `0.1` to `0.9` is still
 accepted, so a configuration on `0.5` / `1.1.0` compiles and runs as before. The only change is a
@@ -71,7 +71,7 @@ wants that. An older *module*, on the other hand, ignores `Policy.yml` without a
 To upgrade:
 
 1. Update the module the pipeline installs, for example
-   `Install-Module Dsc.PipelineRunner -MinimumVersion 1.5.1`. Check what the pipeline actually
+   `Install-Module Dsc.PipelineRunner -MinimumVersion 1.6.0`. Check what the pipeline actually
    loads with `Get-Module Dsc.PipelineRunner`.
 2. Set the current values in `Datum.yml`:
 

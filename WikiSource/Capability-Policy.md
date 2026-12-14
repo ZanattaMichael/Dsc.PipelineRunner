@@ -10,7 +10,7 @@ Without a policy nothing changes.
 
 The capability policy needs:
 
-- `Dsc.PipelineRunner` **1.3.0 or later** (the `Settings` block: **1.5.1 or later**). An older
+- `Dsc.PipelineRunner` **1.3.0 or later** (the `Settings` block: **1.6.0 or later**). An older
   module does not look for `Policy.yml`, so the policy is **silently ignored**.
 - `PipelineRunnerSettings` in `Datum.yml` at **`ConfigurationVersion: 0.6`** and
   **`PipelineRunnerVersion: 1.2.0`** or later. Older values (for example `0.5` / `1.1.0`) still
