@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-30
+
 ### Security
 
 - **A condition, and a `$(...)` in a property value, may convert only to plain value types.**
