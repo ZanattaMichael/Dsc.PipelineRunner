@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+
+- **A condition, and a `$(...)` in a property value, may convert only to plain value types.**
+  `Assert-SafeConditionExpression` now rejects a type conversion or type literal other than
+  `[string]`, `[char]`, `[bool]`, the number types, `[version]`, `[semver]`, `[datetime]`,
+  `[timespan]`, `[guid]`, `[array]`, `[object]` and `[hashtable]` (and arrays of them), since a
+  conversion runs the type's constructor. `Expand-SafeString` uses the same check.
+
 ### Added
 
 - **A capability policy warns when `Datum.yml` declares older `PipelineRunnerSettings` versions.**

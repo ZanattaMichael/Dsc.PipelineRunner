@@ -24,8 +24,8 @@ The pipeline runner provides a set of features applicable to all Desired State C
     (`nodeName()`, `configurationFile()`), logic (`equals()`, `not()`), strings and collections
     (`concat()`, `empty()`, `coalesce()`, `toLower()`, `toUpper()`, `startsWith()`,
     `contains()`) and arithmetic (`add()`, `sub()`, `mul()`, `div()`, `mod()`, `min()`,
-    `max()`, `int()`, `float()`). Any other command invocation, a variable assignment, or a
-    method call is still rejected. There is deliberately no `secret()` accessor: a condition is
+    `max()`, `int()`, `float()`). Any other command invocation, a variable assignment, a
+    method call, or a conversion to a type other than a plain value type is still rejected. There is deliberately no `secret()` accessor: a condition is
     recorded verbatim in the audit record and in every SKIP message it produces, so secrets
     reach a resource through its `resourceCredential` block instead. Unlike a bare
     comparison, `parameters()`/`reference()` throw on a missing key or reference rather than

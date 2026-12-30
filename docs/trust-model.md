@@ -26,7 +26,8 @@ Datum merges YAML into per-node configuration, but the runner does not stop at d
      read variables and properties and compare them, and may call the function-language
      accessors `parameters()`, `variables()`, `reference()`, `equals()` and `not()` (issue
      #57) — an explicit allow-list; every other command invocation, a variable assignment,
-     or a method call is still rejected, including a disallowed command nested inside an
+     a method call, or a conversion to a type other than a plain value type (`[string]`,
+     `[int]`, `[bool]`, `[version]`, `[datetime]` and the like) is still rejected, including a disallowed command nested inside an
      allowed call (e.g. `equals(Get-Item C:\, 'x')`). `postCondition` additionally
      allow-lists `result()` (the `[DscMethodResult]` of the resource just applied) and
      `stopProcessing()` (sets the module-scope flag that stops the rest of the file from

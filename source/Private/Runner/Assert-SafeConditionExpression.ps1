@@ -129,6 +129,27 @@ function Assert-SafeConditionExpression {
     #     resource loop - the exact run-control effect stopProcessing() is scoped to postCondition
     #     for;
     #   - `++` / `--` mutate a variable without an AssignmentStatementAst.
+    # A type conversion calls the type's constructor or Parse method on the value, and a type
+    # literal names a type a later step could reach. Only value types whose conversion has no
+    # effect outside the value are allowed; [System.IO.StreamWriter]'path', for one, opens a
+    # file for writing.
+    $allowedTypes = @(
+        'string', 'char', 'bool', 'boolean', 'byte', 'sbyte',
+        'int', 'int16', 'int32', 'int64', 'long', 'uint16', 'uint32', 'uint64',
+        'short', 'ushort', 'uint', 'ulong',
+        'double', 'float', 'single', 'decimal', 'bigint', 'numerics.biginteger',
+        'version', 'semver', 'management.automation.semanticversion',
+        'datetime', 'datetimeoffset', 'timespan', 'guid',
+        'array', 'object', 'hashtable', 'collections.hashtable', 'ordered'
+    )
+    $isAllowedType = {
+        param($TypeName)
+        $name = $TypeName.FullName.ToLowerInvariant()
+        while ($name.EndsWith('[]')) { $name = $name.Substring(0, $name.Length - 2) }
+        if ($name.StartsWith('system.')) { $name = $name.Substring(7) }
+        $allowedTypes -contains $name
+    }
+
     $mutatingUnaryTokens = @(
         [System.Management.Automation.Language.TokenKind]::PlusPlus,
         [System.Management.Automation.Language.TokenKind]::MinusMinus,
@@ -150,6 +171,14 @@ function Assert-SafeConditionExpression {
         $args[0] -is [System.Management.Automation.Language.BreakStatementAst] -or
         $args[0] -is [System.Management.Automation.Language.ContinueStatementAst] -or
         (
+            ($args[0] -is [System.Management.Automation.Language.ConvertExpressionAst]) -and
+            -not (& $isAllowedType $args[0].Type.TypeName)
+        ) -or
+        (
+            ($args[0] -is [System.Management.Automation.Language.TypeExpressionAst]) -and
+            -not (& $isAllowedType $args[0].TypeName)
+        ) -or
+        (
             ($args[0] -is [System.Management.Automation.Language.UnaryExpressionAst]) -and
             ($mutatingUnaryTokens -contains $args[0].TokenKind)
         )
@@ -165,8 +194,10 @@ function Assert-SafeConditionExpression {
             { $_ -is [System.Management.Automation.Language.BreakStatementAst] }      { 'break statement'; break }
             { $_ -is [System.Management.Automation.Language.ContinueStatementAst] }   { 'continue statement'; break }
             { $_ -is [System.Management.Automation.Language.UnaryExpressionAst] }     { 'increment/decrement'; break }
+            { $_ -is [System.Management.Automation.Language.ConvertExpressionAst] }   { 'type conversion'; break }
+            { $_ -is [System.Management.Automation.Language.TypeExpressionAst] }      { 'type literal'; break }
             default                                                                  { 'method call' }
         }
-        throw "[Dsc.PipelineRunner] A 'condition' must be a side-effect-free predicate. Rejected condition [$Expression] because it contains a $kind [$($offender.Extent.Text)]. Conditions may only call $($allowedCommands -join ', '); they may not invoke other commands, assign or increment variables, call methods, redirect output to a file, or use exit, break or continue."
+        throw "[Dsc.PipelineRunner] A 'condition' must be a side-effect-free predicate. Rejected condition [$Expression] because it contains a $kind [$($offender.Extent.Text)]. Conditions may only call $($allowedCommands -join ', '); they may not invoke other commands, assign or increment variables, call methods, convert to a type other than a plain value type, redirect output to a file, or use exit, break or continue."
     }
 }
