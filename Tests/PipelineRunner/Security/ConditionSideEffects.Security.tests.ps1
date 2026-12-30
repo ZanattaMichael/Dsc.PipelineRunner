@@ -52,6 +52,12 @@ Describe "Security: condition expressions cannot cause side effects" -Tag Unit, 
         @{ Kind = 'reflection chain';                    Expression = "''.GetType().Assembly.GetType('System.Diagnostics.Process').Start('cmd')" }
         @{ Kind = 'InvokeCommand on ExecutionContext';   Expression = "`$ExecutionContext.InvokeCommand.InvokeScript('whoami')" }
         @{ Kind = 'Environment.Exit';                    Expression = '[System.Environment]::Exit(1)' }
+        # type conversion runs a constructor
+        @{ Kind = 'conversion to a writer';              Expression = "([System.IO.StreamWriter]'C:\x') -ne `$null" }
+        @{ Kind = 'conversion to a file stream';         Expression = "[IO.FileInfo]'C:\x' -ne `$null" }
+        @{ Kind = 'conversion to a client';              Expression = "[System.Net.Sockets.TcpClient]'host' -ne `$null" }
+        @{ Kind = 'conversion in a nested accessor';     Expression = "equals ([IO.StreamWriter]'C:\x') 'y'" }
+        @{ Kind = 'type literal of a process';           Expression = "[System.Diagnostics.Process] -ne `$null" }
         # statements with effects outside the predicate
         @{ Kind = 'file redirection';                    Expression = "'pwned' > C:\owned.txt" }
         @{ Kind = 'append redirection';                  Expression = "'pwned' >> C:\owned.txt" }
@@ -114,6 +120,11 @@ Describe "Security: condition expressions cannot cause side effects" -Tag Unit, 
             @{ Expression = "!`$Flag -or (`$Count -ge 2)" }
             @{ Expression = "(-`$Offset) -lt 0" }
             @{ Expression = "`$x -gt 2 -and `$x -lt 10" }
+            @{ Expression = "[int](variables 'Port') -gt 1024" }
+            @{ Expression = "[bool]`$Flag -and [string]`$Name -ne ''" }
+            @{ Expression = "[version](variables 'Version') -ge [version]'1.5.0'" }
+            @{ Expression = "([datetime]'2026-01-01') -lt (variables 'When')" }
+            @{ Expression = "([string[]](variables 'Roles')).Count -gt 0" }
         ) {
             param($Expression)
             { Assert-SafeConditionExpression -Expression $Expression } | Should -Not -Throw

@@ -271,7 +271,10 @@ Combining with ordinary operators:
 command invocation outside the allow-list (`parameters`, `variables`, `reference`, `using`,
 `nodeName`, `configurationFile`, `equals`, `not`, `concat`, `empty`, `coalesce`, `toLower`,
 `toUpper`, `startsWith`, `contains`, `add`, `sub`, `mul`, `div`, `mod`, `min`, `max`, `int`,
-`float`), a variable assignment, or a method call. The check walks the whole tree, so a
+`float`), a variable assignment, a method call, or a type conversion or type literal other than
+a plain value type (`[string]`, `[char]`, `[bool]`, the number types, `[version]`, `[semver]`,
+`[datetime]`, `[timespan]`, `[guid]`, `[array]`, `[hashtable]`). A conversion runs the type's
+constructor, so `[System.IO.StreamWriter]'path'` would open a file. The check walks the whole tree, so a
 disallowed call nested inside an allowed one is rejected too. A rejected condition never runs —
 the resource is recorded `FAIL`.
 
